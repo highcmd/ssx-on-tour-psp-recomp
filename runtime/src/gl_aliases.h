@@ -25,6 +25,7 @@
 #define glBindTexture ssx_glBindTexture
 #define glTexImage2D ssx_glTexImage2D
 #define glTexSubImage2D ssx_glTexSubImage2D
+#define glCopyTexSubImage2D ssx_glCopyTexSubImage2D
 #define glTexParameteri ssx_glTexParameteri
 #define glActiveTexture ssx_glActiveTexture
 #define glGenSamplers ssx_glGenSamplers
@@ -60,6 +61,7 @@
 #define glUseProgram ssx_glUseProgram
 #define glGetUniformLocation ssx_glGetUniformLocation
 #define glUniform1i ssx_glUniform1i
+#define glUniform2i ssx_glUniform2i
 #define glUniform1f ssx_glUniform1f
 #define glUniform2f ssx_glUniform2f
 #define glUniform3f ssx_glUniform3f

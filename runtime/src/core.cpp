@@ -60,11 +60,12 @@ void rt_log_error(const char *fmt, ...) {
 	va_end(ap);
 }
 
-// Microseconds since start. On Linux machines whose clocksource is HPET (the
-// TSC not synchronised across cores) every clock_gettime is a syscall, so a
-// ticker thread publishes the time every ~100 us instead and rt_time_us() is a
-// plain atomic load (resolution 0.1 ms). Windows' QueryPerformanceCounter is
-// cheap, and its sleeps are too coarse for a ticker, so it reads the clock.
+// Microseconds since start. On Linux systems whose clocksource is TSC (or
+// kvm-clock), clock_gettime is a vDSO call of a few nanoseconds and is more
+// precise than the old 100 us ticker thread. The ticker is still used when the
+// kernel clocksource is HPET/acpi_pm (where clock_gettime traps into the kernel
+// and the TSC may not be synchronised across cores) or when the clocksource
+// cannot be determined. SSX_CLOCK=direct|ticker overrides the choice.
 static u64 steady_us() {
 	static auto t0 = std::chrono::steady_clock::now();
 	return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
@@ -74,9 +75,27 @@ static struct ClockStart { ClockStart() { steady_us(); } } s_clock_start;
 u64 rt_time_us() { return std::max<u64>(steady_us(), 1); }
 #else
 static std::atomic<u64> s_now_us;
+static bool s_direct_clock;
+
+static bool clocksource_is_slow() {
+	const char *e = getenv("SSX_CLOCK");
+	if (e) return std::strcmp(e, "direct") != 0;   // any other value keeps the ticker
+	FILE *f = fopen("/sys/devices/system/clocksource/clocksource0/current_clocksource", "r");
+	if (!f) return true;   // unknown: keep the old behaviour
+	char buf[64] = {};
+	bool ok = fgets(buf, sizeof(buf), f) != nullptr;
+	fclose(f);
+	if (!ok) return true;
+	return std::strstr(buf, "hpet") || std::strstr(buf, "acpi_pm");
+}
+
 static struct Ticker {
 	Ticker() {
 		steady_us();
+		if (!clocksource_is_slow()) {
+			s_direct_clock = true;
+			return;
+		}
 		std::thread([] {
 			platform_set_thread_name("ticker");
 			while (true) {
@@ -86,7 +105,10 @@ static struct Ticker {
 		}).detach();
 	}
 } s_ticker;
-u64 rt_time_us() { return std::max<u64>(s_now_us.load(std::memory_order_relaxed), 1); }
+u64 rt_time_us() {
+	if (s_direct_clock) return std::max<u64>(steady_us(), 1);
+	return std::max<u64>(s_now_us.load(std::memory_order_relaxed), 1);
+}
 #endif
 
 std::string gstr(u32 a) {

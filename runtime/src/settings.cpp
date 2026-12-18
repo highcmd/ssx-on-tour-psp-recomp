@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 #include <fstream>
 #include <string>
 
@@ -44,6 +45,14 @@ static bool apply_setting(const std::string &k, const std::string &v) {
 		s.refresh = r;
 	}
 	else if (k == "filter") s.linear = v != "nearest";
+	else if (k == "upscaler") {
+		if (v != "off" && v != "fsr1") { fprintf(stderr, "upscaler must be off or fsr1\n"); return false; }
+		s.upscaler = v;
+	} else if (k == "fsr_sharpness") {
+		double n = atof(v.c_str());
+		if (!std::isfinite(n) || n < 0 || n > 4) { fprintf(stderr, "fsr_sharpness must be 0..4 stops\n"); return false; }
+		s.fsrSharpness = n;
+	}
 	else if (k == "vsync") s.vsync = parse_bool(v);
 	else if (k == "deadzone") s.deadzone = std::max(0, std::min(32767, atoi(v.c_str())));
 	else if (k == "right_stick_dpad") s.rightStickAsDpad = parse_bool(v);
@@ -79,7 +88,7 @@ bool settings_parse_arg(int argc, char **argv, int &i) {
 	for (auto &ch : k) if (ch == '-') ch = '_';
 	if (k == "fullscreen" || k == "vsync" || k == "right_stick_dpad") return apply_setting(k, "1");
 	if (k == "windowed") { g_settings.fullscreen = false; return true; }
-	if (k == "fps" || k == "renderer" || k == "render_scale" || k == "res" || k == "resolution" || k == "scale" || k == "filter" || k == "deadzone" || k == "pad_mapping" || k == "refresh") {
+	if (k == "fps" || k == "renderer" || k == "render_scale" || k == "res" || k == "resolution" || k == "scale" || k == "filter" || k == "upscaler" || k == "fsr_sharpness" || k == "deadzone" || k == "pad_mapping" || k == "refresh") {
 		if (i + 1 >= argc) return false;
 		return apply_setting(k, argv[++i]);
 	}
@@ -103,8 +112,10 @@ const char *settings_usage() {
 	       "  --res WxH | --scale N    window size (default 960x544); --fullscreen / --windowed\n"
 	       "  --refresh HZ             with --fullscreen: switch the monitor to --res at HZ (0 = keep the desktop mode)\n"
 	       "  --filter linear|nearest  scaling filter for the final picture; --vsync\n"
+	       "  --upscaler off|fsr1     presentation upscaler; fsr1 = AMD EASU + RCAS (OpenGL, opt-in)\n"
+	       "  --fsr-sharpness N      FSR 1 sharpening reduction in stops, 0..4 (default 0.5)\n"
 	       "  --deadzone N             gamepad stick deadzone 0..32767 (default 8000); --right-stick-dpad\n"
 	       "  --pad-mapping STR        extra SDL GameControllerDB mapping line for an unknown pad\n"
 	       "  every setting can also go in ./ssx.ini as key = value (fps, resolution, scale, renderer, render_scale,\n"
-	       "  fullscreen, refresh, filter, vsync, deadzone, right_stick_dpad, pad_mapping, iso); flags override the file. See docs/OPTIONS.md\n";
+	       "  fullscreen, refresh, filter, upscaler, fsr_sharpness, vsync, deadzone, right_stick_dpad, pad_mapping, iso); flags override the file. See docs/OPTIONS.md\n";
 }
