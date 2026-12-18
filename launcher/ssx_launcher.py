@@ -13,8 +13,8 @@ import json, os, pathlib, platform, queue, shutil, subprocess, sys, threading, t
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-APP_VERSION = "0.2.2"
-BUILD_VERSION = "0.2.1"   # bump when runtime/ or tools/ change, so packaged users rebuild the game
+APP_VERSION = "0.3.0"
+BUILD_VERSION = "0.3.0"   # bump when runtime/ or tools/ change, so packaged users rebuild the game
 FROZEN = getattr(sys, "frozen", False)
 IS_WIN = os.name == "nt"
 HERE = pathlib.Path(__file__).resolve().parent
@@ -42,6 +42,9 @@ TEXT = {
         "vsync": "VSync (no tearing; caps the frame rate at the monitor refresh rate)",
         "scale": "Internal resolution", "scale_auto": "Auto (match the window)",
         "filter": "Scaling", "filter_linear": "Smooth", "filter_nearest": "Sharp pixels",
+        "upscaler": "Presentation upscaler", "upscaler_off": "Standard (use the scaling filter above)",
+        "upscaler_fsr1": "AMD FSR 1 (EASU + RCAS, OpenGL)",
+        "fsr_sharpness": "FSR 1 sharpening reduction (stops)",
         "renderer": "Renderer", "renderer_gl": "GPU (OpenGL)", "renderer_sw": "CPU (slow, reference)",
         "monitor": "Monitor: {w}×{h}{hz}",
         "refresh": "Refresh rate", "refresh_desktop": "Desktop (borderless)",
@@ -77,6 +80,9 @@ TEXT = {
         "vsync": "VSync (bez rozrywania obrazu; ogranicza fps do odświeżania monitora)",
         "scale": "Rozdzielczość wewnętrzna", "scale_auto": "Auto (dopasuj do okna)",
         "filter": "Skalowanie", "filter_linear": "Gładkie", "filter_nearest": "Ostre piksele",
+        "upscaler": "Skalowanie prezentacji", "upscaler_off": "Standardowe (filtr skalowania powyżej)",
+        "upscaler_fsr1": "AMD FSR 1 (EASU + RCAS, OpenGL)",
+        "fsr_sharpness": "Redukcja wyostrzania FSR 1 (stopnie)",
         "renderer": "Renderer", "renderer_gl": "GPU (OpenGL)", "renderer_sw": "CPU (wolny, referencyjny)",
         "monitor": "Monitor: {w}×{h}{hz}",
         "refresh": "Odświeżanie", "refresh_desktop": "Pulpit (bez ramki)",
@@ -515,6 +521,16 @@ class Launcher:
         ttk.Radiobutton(fr, text=L["renderer_gl"], value="gl", variable=self.renderer_var).pack(side="left", padx=(0, 14))
         ttk.Radiobutton(fr, text=L["renderer_sw"], value="software", variable=self.renderer_var).pack(side="left")
 
+        ttk.Label(f, text=L["upscaler"]).grid(row=9, column=0, sticky="w", pady=4)
+        self.upscaler_choices = [L["upscaler_off"], L["upscaler_fsr1"]]
+        self.upscaler_var = tk.StringVar()
+        ttk.Combobox(f, textvariable=self.upscaler_var, values=self.upscaler_choices,
+                     state="readonly", width=38).grid(row=9, column=1, sticky="w", pady=4)
+        ttk.Label(f, text=L["fsr_sharpness"]).grid(row=10, column=0, sticky="w", pady=4)
+        self.fsr_sharpness_var = tk.StringVar(value="0.5")
+        ttk.Spinbox(f, from_=0.0, to=4.0, increment=0.1, textvariable=self.fsr_sharpness_var,
+                    width=8).grid(row=10, column=1, sticky="w", pady=4)
+
     def tab_controls(self, nb):
         outer = ttk.Frame(nb, padding=(16, 10))
         nb.add(outer, text=L["tab_controls"])
@@ -613,6 +629,12 @@ class Launcher:
         self.scale_var.set(self.scale_choices[n if 0 <= n <= 6 else 0])
         self.filter_var.set(ini.get("filter", "linear"))
         self.renderer_var.set(ini.get("renderer", "gl"))
+        self.upscaler_var.set(self.upscaler_choices[1 if ini.get("upscaler", "off") == "fsr1" else 0])
+        try:
+            sharpness = float(ini.get("fsr_sharpness", "0.5"))
+        except ValueError:
+            sharpness = 0.5
+        self.fsr_sharpness_var.set(f"{max(0.0, min(4.0, sharpness)):.2f}")
         self.reset_controls()
         for name, _, _, pads in INPUTS:
             if f"key_{name}" in ini:
@@ -642,6 +664,8 @@ class Launcher:
             "refresh": str(self.refresh_hz()),
             "vsync": b(self.vsync_var.get()), "render_scale": str(self.scale_choices.index(self.scale_var.get())),
             "filter": self.filter_var.get(), "renderer": self.renderer_var.get(),
+            "upscaler": "fsr1" if self.upscaler_choices.index(self.upscaler_var.get()) == 1 else "off",
+            "fsr_sharpness": f"{self.fsr_sharpness():.2f}",
             "deadzone": str(self.dz_raw if self.dz_var.get() == round(self.dz_raw * 100 / 32767)
                             else round(self.dz_var.get() * 32767 / 100)),
             "right_stick_dpad": b(self.rstick_var.get()),
@@ -655,6 +679,13 @@ class Launcher:
         if self.state.get("iso"):
             ini["iso"] = self.state["iso"]
         write_ini(self.p.ini, ini)
+
+    def fsr_sharpness(self):
+        try:
+            value = float(self.fsr_sharpness_var.get())
+        except (TypeError, ValueError, tk.TclError):
+            value = 0.5
+        return max(0.0, min(4.0, value))
 
     def current_res(self):
         res = self.res_var.get()

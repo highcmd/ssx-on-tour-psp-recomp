@@ -74,8 +74,10 @@ the game into C++ and builds it. At run time the game reads its files straight f
 - Linux and Windows x64 builds
 - A launcher with settings for resolution, frame rate and controls (remappable keys and pad buttons)
 - Xbox-style gamepads (hot-plug) and the keyboard
-- ATRAC3+ music, PSMF/H.264 movies, saves on a virtual memory stick
-- Not done yet: sound effects (SAS), saves that work on a real PSP, the system dialog UI, network play
+- ATRAC3+ music and movie audio, PSMF/H.264 movies, VAG sound effects (SAS)
+- Optional AMD FSR 1 presentation upscaling and sharpening (EASU + RCAS) on the OpenGL renderer
+- Saves on a virtual memory stick
+- Not done yet: saves that work on a real PSP, the system dialog UI, network play
 
 ## How it works
 
@@ -91,6 +93,8 @@ into the build folder.
 `runtime/vfpu/`, `runtime/assets/vfpu/` and the NID table `data/nids.json` (generated with
 `tools/gen_nids.py`) come from [PPSSPP](https://github.com/hrydgard/ppsspp), © PPSSPP Project,
 under GPL-2.0-or-later. Many HLE semantics were checked against PPSSPP's source.
+`runtime/src/fsr1_shaders.h` is adapted from AMD's FidelityFX Super Resolution 1 (EASU + RCAS),
+© 2021 Advanced Micro Devices, Inc., under the MIT license.
 
 SSX On Tour is © Electronic Arts. This project is not affiliated with or endorsed by Electronic
 Arts or Sony. "PSP" is a trademark of Sony Interactive Entertainment.

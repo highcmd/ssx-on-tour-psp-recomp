@@ -234,6 +234,14 @@ void kernel_poll_interrupts() {
 
 void kernel_yield() {
 	if (!s_cur) return;
+	// Rotate only when another ready thread could actually run. A busy-polling
+	// thread yielding to itself was otherwise a full fiber round trip; preserving
+	// the round-robin order among equal (or higher) priority threads.
+	bool other = false;
+	for (auto &[id, t] : s_threads) {
+		if (t.get() != s_cur && t->status == Thread::READY && t->prio <= s_cur->prio) { other = true; break; }
+	}
+	if (!other) return;
 	make_ready(s_cur);
 	switch_to_scheduler();
 }

@@ -124,6 +124,23 @@ SSX_VBTRACE_AT=s (vblank/GE/wait timeline)  SSX_GE_THREADS=n  --headless
 - Verified under Wine 11: the packaged launcher downloads llvm-mingw/CMake/Ninja, recompiles and builds
   ssx.exe natively (Windows-hosted toolchain), and the result boots. Caught: CMake -D paths need '/'.
 
+## Audio and presentation improvements (2026-12-18)
+- `runtime/src/hle_sas.cpp` implements the SAS voices used by SSX: VAG ADPCM decode, pitch resampling,
+  stereo/effect volumes, ADSR envelopes, key on/off and end flags. Reverb presets and noise voices are
+  still silent; the game's VAG effects now reach the normal sceAudio mixer.
+- `hle_mpeg.cpp` demuxes PSMF private-stream-1 audio and decodes ATRAC3+ frames with FFmpeg, so movie
+  audio is no longer replaced by silence.
+- The Linux clock uses clock_gettime directly on TSC systems and retains the 100 us ticker for
+  HPET/acpi_pm (`SSX_CLOCK=direct|ticker` overrides). RotateThreadReadyQueue only performs a fiber
+  switch when another ready thread can run.
+- Optional `upscaler=fsr1` adds AMD FSR 1 EASU + RCAS presentation on OpenGL 3.3, with adjustable
+  `fsr_sharpness`. The implementation in `fsr1_shaders.h` uses texelFetch rather than GL 4 gather.
+  FSR 2/3/4 are not drop-in alternatives here: they need temporal inputs and/or a newer backend.
+- Tested from a real ULUS-10042 dump on Debian 12 / clang 14: boot, both intro movies, profile creation,
+  autosave, menus and a race at 30/60/120 Hz modes; OpenGL and software renderers, including FSR 1 under
+  Xvfb/llvmpipe. Dumped SAS and movie audio buffers are non-silent. A headless software rasteriser is
+  CPU-bound in this environment and is not a representative GPU frame-rate benchmark.
+
 ## Licensing note
 `runtime/vfpu/` is ported from PPSSPP (GPL-2.0+), so the runtime is GPL-2.0+. Game data/code is never
 committed (see .gitignore).

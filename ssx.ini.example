@@ -7,6 +7,8 @@ render_scale = 0       # internal resolution 480x272 x N; 0 = match the window h
 fullscreen = false     # F11 toggles at run time
 refresh = 0            # fullscreen: 0 = borderless at the desktop mode; e.g. 144 = switch the monitor to resolution @ 144 Hz
 filter = linear        # linear (smooth) or nearest (sharp pixels)
+upscaler = off         # off or fsr1 (AMD EASU + RCAS presentation; OpenGL only)
+fsr_sharpness = 0.5    # FSR 1 sharpening reduction in stops: 0 = maximum, 4 = very subtle
 vsync = false
 deadzone = 8000        # gamepad left-stick deadzone, 0..32767
 right_stick_dpad = false
