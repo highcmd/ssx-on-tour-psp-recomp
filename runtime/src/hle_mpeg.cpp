@@ -165,7 +165,8 @@ HLE(sceMpeg, sceMpegCreate) {
 	}
 	u32 h = data + 0x30;
 	SW(mpeg, h);
-	memcpy(gptr(h), "LIBMPEG\0001\0", 12);
+	static const u8 magic[12] = {'L', 'I', 'B', 'M', 'P', 'E', 'G', 0, '1', 0, 0, 0};
+	memcpy(gptr(h), magic, sizeof(magic));
 	SW(h + 12, (u32)-1);
 	SW(h + 16, rb);
 	SW(h + 20, rb ? LW(rb + RB_UPPER) : 0);
