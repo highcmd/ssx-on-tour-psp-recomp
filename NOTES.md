@@ -124,6 +124,12 @@ SSX_VBTRACE_AT=s (vblank/GE/wait timeline)  SSX_GE_THREADS=n  --headless
 - Verified under Wine 11: the packaged launcher downloads llvm-mingw/CMake/Ninja, recompiles and builds
   ssx.exe natively (Windows-hosted toolchain), and the result boots. Caught: CMake -D paths need '/'.
 
+## Sound effects (hle_sas.cpp)
+- SAS voices: VAG ADPCM decoding, pitch resampling, volumes, ADSR envelopes, key on/off, end flags; semantics
+  follow PPSSPP. The game mixes 256-frame grains on thread `SND_SAS` and plays them through sceAudio.
+- Not implemented: reverb presets (the game sets type -1 = off) and noise voices (silent).
+- Check without speakers: `SSX_AUDIO_DUMP=1` writes each sceAudio channel to `ch<N>.raw`.
+
 ## Licensing note
 `runtime/vfpu/` is ported from PPSSPP (GPL-2.0+), so the runtime is GPL-2.0+. Game data/code is never
 committed (see .gitignore).

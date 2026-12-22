@@ -1,25 +1,8 @@
-// Audio, SAS, ATRAC, MPEG and utility dialogs.
-// First milestone: correct *timing* and state machines, silent output.
+// sceUtility dialogs (message, OSK, network config). The SAS mixer lives in hle_sas.cpp.
 #include <cstring>
 #include <map>
 
 #include "kernel.h"
-
-// ------------------------------------------------------------- sceSasCore
-static u32 s_sas_grain = 256, s_sas_outmode = 0;
-HLE(sceSasCore, __sceSasInit) {
-	s_sas_grain = ARG(1);
-	s_sas_outmode = ARG(3);
-	rt_log(LOG_AUDIO, "SasInit(core %08x, grain %u, voices %u, outmode %u, rate %u)", ARG(0), ARG(1), ARG(2), ARG(3), ARG(4));
-	RET(0);
-}
-HLE(sceSasCore, __sceSasCore) {
-	u32 bytes = s_sas_grain * (s_sas_outmode == 0 ? 4 : 2);
-	if (gvalid(ARG(1))) memset(gptr(ARG(1)), 0, bytes);
-	RET(0);
-}
-HLE(sceSasCore, __sceSasGetEndFlag) { RET(0xFFFFFFFF); }  // all voices ended
-HLE(sceSasCore, __sceSasGetEnvelopeHeight) { RET(0); }
 
 // ------------------------------------------------------------- sceUtility dialogs
 // Status: 0 none, 1 init, 2 running, 3 finished, 4 shutdown.
@@ -87,9 +70,3 @@ HLE(sceUtility, sceUtilityGetSystemParamInt) {
 	SW(ARG(1), v);
 	RET(0);
 }
-
-// ------------------------------------------------------------- SAS effects (no-ops for now)
-HLE(sceSasCore, __sceSasRevType) { RET(0); }
-HLE(sceSasCore, __sceSasRevVON) { RET(0); }
-HLE(sceSasCore, __sceSasRevEVOL) { RET(0); }
-HLE(sceSasCore, __sceSasRevParam) { RET(0); }
