@@ -75,7 +75,8 @@ the game into C++ and builds it. At run time the game reads its files straight f
 - A launcher with settings for resolution, frame rate and controls (remappable keys and pad buttons)
 - Xbox-style gamepads (hot-plug) and the keyboard
 - ATRAC3+ music, PSMF/H.264 movies, saves on a virtual memory stick
-- Not done yet: sound effects (SAS), saves that work on a real PSP, the system dialog UI, network play
+- VAG sound effects (SAS voices with pitch and ADSR envelopes; no reverb or noise voices)
+- Not done yet: saves that work on a real PSP, the system dialog UI, network play
 
 ## How it works
 
