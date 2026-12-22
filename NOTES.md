@@ -65,6 +65,7 @@ SSX_VBTRACE_AT=s (vblank/GE/wait timeline)  SSX_GE_THREADS=n  --headless
   RotateThreadReadyQueue) for ~19 ms and a tick is lost. Not CPU bound (all threads <20 % busy). TODO.
 - This PC: kernel clocksource is HPET (TSC not synchronised across cores) -> clock_gettime is a syscall
   and rdtsc gives backwards time; rt_time_us() reads an atomic updated by a 100 us ticker thread.
+  With a fast clocksource (TSC, kvm-clock) it calls clock_gettime directly; `SSX_CLOCK=direct|ticker` overrides.
 - Through-mode Z is unsigned (u16) — signed reading broke all depth tests.
 - Game alarm must be rescheduled from the scheduled time (drift lost frames).
 - Raster cost ~60 ns/px (775k px/frame in races); GE list 9-13 ms; guest code itself ~1-5 ms/frame.

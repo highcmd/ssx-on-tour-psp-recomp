@@ -217,6 +217,7 @@ These are for development. A normal player never needs them.
 | `SSX_GETRACE_AT` | `SSX_GETRACE_AT=40` | dump one frame of GE commands at 40 s |
 | `SSX_VBTRACE_AT` | `SSX_VBTRACE_AT=40` | timeline of vblanks, GE and waits around 40 s |
 | `SSX_GE_THREADS` | `SSX_GE_THREADS=8` | rasteriser threads of the software renderer |
+| `SSX_CLOCK` | `SSX_CLOCK=ticker` | Linux clock: `direct` reads clock_gettime, `ticker` a 100 µs ticker thread. Default: `ticker` if the kernel clocksource is HPET/acpi_pm or unknown, else `direct` |
 
 `--headless` runs without a window and without sound (for automated tests together with
 `SSX_INPUT` and `SSX_SHOT_EVERY`).
