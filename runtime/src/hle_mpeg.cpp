@@ -1,12 +1,16 @@
-// sceMpeg: PSMF movie playback with FFmpeg (H.264). Semantics follow PPSSPP's
-// sceMpeg.cpp (public, GPL): the ringbuffer is filled by a guest callback during
+// sceMpeg: PSMF movie playback with FFmpeg (H.264 video + ATRAC3+ audio).
+// Semantics follow PPSSPP's sceMpeg.cpp, MediaEngine.cpp and MpegDemux.cpp
+// (public, GPL): the ringbuffer is filled by a guest callback during
 // sceMpegRingbufferPut, GetAvcAu peeks the next access unit, AvcDecode consumes
-// it and writes RGBA pixels into the game's buffer. Movie audio is silent for now.
+// it and writes RGBA pixels into the game's buffer. Audio PES packets are
+// demuxed separately and decoded by FFmpeg's ATRAC3+ decoder.
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/log.h>
 #include <libswscale/swscale.h>
 }
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <deque>
 #include <map>
@@ -39,6 +43,19 @@ struct MpegCtx {
 	SwsContext *sws = nullptr;
 	int frames = 0;
 	int audioAus = 0;
+	// Audio elementary stream bytes, read cursor and PES timestamps.
+	std::vector<u8> audioBuf;
+	size_t audioPos = 0;
+	std::map<size_t, s64> audioMarks;
+	s64 audioLastPts = 0;
+	bool audioHavePending = false;
+	std::vector<u8> audioPending;
+	s64 audioPendingPts = 0;
+	int audioPendingCode1 = 0;
+	AVCodecContext *audioDec = nullptr;
+	AVFrame *audioFrame = nullptr;
+	int audioChannels = 0;
+	int audioFrames = 0;
 };
 static std::map<u32, MpegCtx> s_mpegs;   // keyed by mpeg handle address (guest)
 static struct QuietFFmpeg { QuietFFmpeg() { av_log_set_level(AV_LOG_ERROR); } } s_quiet;
@@ -52,6 +69,8 @@ static void ctx_free(MpegCtx &m) {
 	if (m.parser) av_parser_close(m.parser);
 	if (m.dec) avcodec_free_context(&m.dec);
 	if (m.frame) av_frame_free(&m.frame);
+	if (m.audioDec) avcodec_free_context(&m.audioDec);
+	if (m.audioFrame) av_frame_free(&m.audioFrame);
 	if (m.sws) sws_freeContext(m.sws);
 	m = MpegCtx{};
 }
@@ -83,6 +102,66 @@ static void parse_video(MpegCtx &m, bool flush) {
 	m.videoES.erase(m.videoES.begin(), m.videoES.begin() + off);
 }
 
+// MPEG-2 program stream PES header parser, as in PPSSPP's MpegDemux.cpp.
+// Returns the payload offset and updates pts/startCode. Audio packets (0xBD)
+// have a 3-byte sub-header whose length depends on the channel byte.
+static int parse_pes_header(const u8 *p, int len, s64 &pts, int &startCode) {
+	int pos = 0, length = len;
+	auto read8 = [&]() -> int { return pos < len ? p[pos++] : 0; };
+	auto read16 = [&]() -> int { int hi = read8(), lo = read8(); return (hi << 8) | lo; };
+	auto skip = [&](int n) { if (n > 0) { pos += n; if (pos > len) pos = len; } };
+	int c = 0;
+	while (length > 0) {
+		c = read8();
+		length--;
+		if (c != 0xFF) break;
+	}
+	if ((c & 0xC0) == 0x40) { read8(); c = read8(); length -= 2; }
+	pts = 0;
+	if ((c & 0xE0) == 0x20) {  // MPEG-1 PES header
+		int cc = c;
+		int hi = read16(), lo = read16();
+		pts = (((s64)(cc & 0x0E)) << 29) | ((s64)(hi >> 1) << 15) | (lo >> 1);
+		length -= 4;
+		if (cc & 0x10) { read8(); read16(); read16(); length -= 5; }
+	} else if ((c & 0xC0) == 0x80) {  // MPEG-2 PES header
+		int flags = read8();
+		int headerLength = read8();
+		length -= 2 + headerLength;
+		if (flags & 0x80) {
+			int cc = read8();
+			int hi = read16(), lo = read16();
+			pts = (((s64)(cc & 0x0E)) << 29) | ((s64)(hi >> 1) << 15) | (lo >> 1);
+			headerLength -= 5;
+			if (flags & 0x40) { read8(); read16(); read16(); headerLength -= 5; }
+		}
+		if ((flags & 0x01) != 0) {
+			int pesExt = read8(); headerLength--;
+			int skipN = (pesExt >> 4) & 0x0B; skipN += skipN & 0x09;
+			if ((pesExt & 0x40) != 0 || skipN > headerLength) { pesExt = skipN = 0; }
+			skip(skipN); headerLength -= skipN;
+			if (pesExt & 0x01) {
+				int ext2Length = read8(); headerLength--;
+				if ((ext2Length & 0x7F) != 0) {
+					int idExt = read8(); headerLength--;
+					if ((idExt & 0x80) == 0) startCode = ((startCode & 0xFF) << 8) | idExt;
+				}
+			}
+		}
+		skip(headerLength);
+	}
+	if (startCode == 0x1BD) {  // PRIVATE_STREAM_1: ATRAC3+ audio sub-stream
+		int channel = read8(); length--;
+		if (channel >= 0x80 && channel <= 0xCF) {
+			skip(3); length -= 3;
+			if (channel >= 0xB0 && channel <= 0xBF) { skip(1); length--; }
+		} else {
+			skip(3); length -= 3;
+		}
+	}
+	return pos;
+}
+
 // Minimal MPEG-2 program stream demuxer: pack headers, system headers, PES.
 static void demux(MpegCtx &m) {
 	std::vector<u8> &d = m.ps;
@@ -100,19 +179,84 @@ static void demux(MpegCtx &m) {
 		u32 len = (d[i + 4] << 8) | d[i + 5];
 		if (i + 6 + len > d.size()) break;  // incomplete packet
 		const u8 *p = &d[i + 6];
-		if ((id >= 0xE0 && id <= 0xEF) || id == 0xBD) {
+		if (id >= 0xE0 && id <= 0xEF) {
 			u32 hdrLen = 3 + p[2];
-			if ((p[1] & 0x80) && hdrLen >= 8) m.lastPts = id == 0xBD ? m.lastPts : read_pts(p + 3);
-			if (id >= 0xE0) {
-				m.videoES.insert(m.videoES.end(), p + hdrLen, p + len);
-			} else {
-				m.audioAus++;
+			if ((p[1] & 0x80) && hdrLen >= 8) m.lastPts = read_pts(p + 3);
+			m.videoES.insert(m.videoES.end(), p + hdrLen, p + len);
+		} else if (id == 0xBD) {
+			s64 audioPts = 0;
+			int sc = 0x1BD;
+			int off = parse_pes_header(p, (int)len, audioPts, sc);
+			if (off > 0 && off < (int)len) {
+				if (audioPts != 0) m.audioMarks[m.audioBuf.size()] = audioPts;
+				m.audioBuf.insert(m.audioBuf.end(), p + off, p + len);
 			}
+			m.audioAus++;
 		}
 		i += 6 + len;
 	}
 	d.erase(d.begin(), d.begin() + i);
 	parse_video(m, false);
+}
+
+// Pull the next complete ATRAC3+ frame out of the audio elementary stream.
+static bool audio_next_frame(MpegCtx &m) {
+	size_t size = m.audioBuf.size();
+	size_t pos = m.audioPos;
+	while (pos + 4 <= size) {
+		if (m.audioBuf[pos] == 0x0F && m.audioBuf[pos + 1] == 0xD0) {
+			int code1 = m.audioBuf[pos + 2], code2 = m.audioBuf[pos + 3];
+			int frameSize = (((code1 & 3) << 8) | (code2 * 8)) + 0x10;
+			if (frameSize >= 8 && frameSize <= 0x2000) {
+				if (pos + (size_t)frameSize > size) return false;  // wait for more stream data
+				s64 pts = 0;
+				auto it = m.audioMarks.lower_bound(m.audioPos);
+				if (it != m.audioMarks.end() && it->first < pos + (size_t)frameSize) pts = it->second;
+				m.audioMarks.erase(m.audioMarks.begin(), m.audioMarks.lower_bound(pos + (size_t)frameSize));
+				if (pts != 0) m.audioLastPts = pts;
+				else {
+					if (!m.audioLastPts) m.audioLastPts = 90000;
+					m.audioLastPts += 4180;
+					pts = m.audioLastPts;
+				}
+				m.audioPending.assign(m.audioBuf.begin() + pos + 8, m.audioBuf.begin() + pos + frameSize);
+				m.audioPendingPts = pts;
+				m.audioPendingCode1 = code1;
+				m.audioHavePending = true;
+				m.audioPos = pos + (size_t)frameSize;
+				if (m.audioPos >= 0x10000) {   // drop what has been consumed
+					m.audioBuf.erase(m.audioBuf.begin(), m.audioBuf.begin() + m.audioPos);
+					std::map<size_t, s64> marks;
+					for (auto &[at, p] : m.audioMarks) marks[at - m.audioPos] = p;
+					m.audioMarks = std::move(marks);
+					m.audioPos = 0;
+				}
+				return true;
+			}
+		}
+		pos++;
+	}
+	return false;
+}
+
+static bool ensure_audio_decoder(MpegCtx &m, int channels, int blockAlign) {
+	if (m.audioDec && m.audioChannels == channels && m.audioDec->block_align == blockAlign) return true;
+	if (m.audioDec) avcodec_free_context(&m.audioDec);
+	if (m.audioFrame) av_frame_free(&m.audioFrame);
+	const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_ATRAC3P);
+	if (!codec) return false;
+	m.audioDec = avcodec_alloc_context3(codec);
+	m.audioDec->sample_rate = 44100;
+	m.audioDec->block_align = blockAlign;
+	av_channel_layout_default(&m.audioDec->ch_layout, channels);
+	if (avcodec_open2(m.audioDec, codec, nullptr) < 0) {
+		avcodec_free_context(&m.audioDec);
+		return false;
+	}
+	m.audioFrame = av_frame_alloc();
+	m.audioChannels = channels;
+	m.audioFrames = 0;
+	return true;
 }
 
 // Call a guest function from HLE code on the current thread, preserving registers.
@@ -293,13 +437,60 @@ HLE(sceMpeg, sceMpegAvcDecodeDetail) { RET(0); }
 
 HLE(sceMpeg, sceMpegGetAtracAu) {
 	MpegCtx *m = ctx_for(ARG(0));
-	if (!m || m->aus.empty()) { RET(MPEG_NO_DATA); return; }
-	write_pts(ARG(2), m->aus.front().pts);
+	if (!m) { RET(-1); return; }
+	if (!m->audioHavePending && !audio_next_frame(*m)) {
+		write_pts(ARG(2), -1);
+		if (ARG(3)) SW(ARG(3), 0);
+		kernel_wait(WAIT_HLE, 0, 1000, false);  // let the streamer add more packets
+		RET(MPEG_NO_DATA);
+		return;
+	}
+	write_pts(ARG(2), m->audioPendingPts);
+	SW(ARG(2) + 16, 0);   // audio stream number (esBuffer)
 	if (ARG(3)) SW(ARG(3), 0);
 	RET(0);
 }
 
 HLE(sceMpeg, sceMpegAtracDecode) {
-	if (gvalid(ARG(2))) memset(gptr(ARG(2)), 0, 8192);
+	MpegCtx *m = ctx_for(ARG(0));
+	u32 out = ARG(2);
+	if (!m) { RET(-1); return; }
+	if (gvalid(out)) memset(gptr(out), 0, 0x2000);
+	if (!m->audioHavePending) audio_next_frame(*m);
+	if (m->audioHavePending) {
+		std::vector<u8> data = std::move(m->audioPending);
+		m->audioPending.clear();
+		m->audioHavePending = false;
+		int code1 = m->audioPendingCode1;
+		int channels = code1 == 0x24 ? 1 : 2;
+		if (ensure_audio_decoder(*m, channels, (int)data.size())) {
+			if (ARG(3)) avcodec_flush_buffers(m->audioDec);
+			AVPacket *pkt = av_packet_alloc();
+			pkt->data = data.data();
+			pkt->size = (int)data.size();
+			if (avcodec_send_packet(m->audioDec, pkt) == 0 && avcodec_receive_frame(m->audioDec, m->audioFrame) == 0 && gvalid(out)) {
+				AVFrame *fr = m->audioFrame;
+				int ch = fr->ch_layout.nb_channels;
+				int samples = std::min(fr->nb_samples, 2048);
+				s16 *dst = (s16 *)gptr(out);
+				for (int i = 0; i < samples; i++)
+					for (int k = 0; k < 2; k++) {
+						int sc = ch >= 2 ? k : 0;
+						float val = 0;
+						switch (fr->format) {
+						case AV_SAMPLE_FMT_FLTP: val = ((const float *)fr->extended_data[sc])[i]; break;
+						case AV_SAMPLE_FMT_S16P: val = ((const s16 *)fr->extended_data[sc])[i] / 32768.0f; break;
+						case AV_SAMPLE_FMT_FLT: val = ((const float *)fr->extended_data[0])[i * ch + sc]; break;
+						case AV_SAMPLE_FMT_S16: val = ((const s16 *)fr->extended_data[0])[i * ch + sc] / 32768.0f; break;
+						default: break;
+						}
+						dst[2 * i + k] = (s16)std::clamp((int)lrintf(val * 32767.0f), -32768, 32767);
+					}
+				if (m->audioFrames++ == 0) rt_log(LOG_MISC, "movie audio: first frame %d ch, %d samples", ch, samples);
+			}
+			av_packet_free(&pkt);
+		}
+		write_pts(ARG(1), m->audioPendingPts);
+	}
 	RET(0);
 }

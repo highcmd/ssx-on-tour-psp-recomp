@@ -102,6 +102,10 @@ SSX_VBTRACE_AT=s (vblank/GE/wait timeline)  SSX_GE_THREADS=n  --headless
 - Data is stored unencrypted, so saves are not yet interchangeable with a real PSP. Doing that needs
   the PSP savedata crypto (sceChnnlsv + KIRK, mode 1 for key-less games) and the SFO hashes, as PPSSPP has.
 
+## Movie audio (hle_mpeg.cpp)
+- PSMF private stream 1 (0xBD) carries ATRAC3+ frames (sync 0F D0, 8-byte header). They are demuxed next to the
+  video, decoded with FFmpeg and returned by sceMpegGetAtracAu / sceMpegAtracDecode with their own PTS.
+
 ## Windows port (2026-10-15)
 - `runtime/src/platform.{h,cpp}`: guest memory (mmap / VirtualAlloc), fibers (ucontext / Win32 fibers with
   FIBER_FLAG_FLOAT_SWITCH; a restarted thread gets a fresh fiber), thread names, exe dir, localtime.
