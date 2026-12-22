@@ -13,6 +13,7 @@ struct Settings {
 	int refresh = 0;           // exclusive fullscreen at resolution @ refresh Hz; 0 = keep the desktop mode
 	bool linear = true;        // scaling filter: linear (smooth) or nearest (sharp pixels)
 	bool vsync = false;        // host vsync on present
+	int volume = 100;          // master volume in percent (0..100)
 	int deadzone = 8000;       // gamepad stick deadzone (0..32767)
 	bool rightStickAsDpad = false;
 	std::string padMapping;    // optional SDL_GameControllerDB line

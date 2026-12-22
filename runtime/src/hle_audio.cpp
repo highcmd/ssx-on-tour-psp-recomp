@@ -21,6 +21,7 @@ extern "C" {
 #include <vector>
 
 #include "kernel.h"
+#include "settings.h"
 
 // ================================================================ mixer timeline
 static const int RATE = 44100;
@@ -40,10 +41,11 @@ static void sdl_callback(void *, Uint8 *stream, int len) {
 	s64 now = now_frame();
 	// keep the device clock locked to the system clock
 	if (s_read_frame < now - 4096 || s_read_frame > now + 4096) s_read_frame = now;
+	const int vol = g_settings.volume;   // fixed after start-up
 	for (int i = 0; i < frames; i++) {
 		int32_t *f = s_ring[(s_read_frame + i) & (RING - 1)];
-		out[2 * i] = (int16_t)std::clamp(f[0], -32768, 32767);
-		out[2 * i + 1] = (int16_t)std::clamp(f[1], -32768, 32767);
+		out[2 * i] = (int16_t)std::clamp<int64_t>((int64_t)f[0] * vol / 100, -32768, 32767);
+		out[2 * i + 1] = (int16_t)std::clamp<int64_t>((int64_t)f[1] * vol / 100, -32768, 32767);
 		f[0] = f[1] = 0;
 	}
 	s_read_frame += frames;
