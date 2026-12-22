@@ -28,6 +28,7 @@ In `ssx.ini`, write `key = value`, one per line; `#` starts a comment. On the co
 | `render_scale` | `--render-scale N` | `0`–`6` | `0` (auto) | internal resolution, see [Resolution](#resolution) |
 | `filter` | `--filter F` | `linear`, `nearest` | `linear` | filter used to fit the picture into the window |
 | `vsync` | `--vsync` | `true`/`false` | `false` | sync presentation to the monitor refresh rate |
+| `volume` | `--volume N` | `0`–`100` | `100` | master volume in percent |
 | `deadzone` | `--deadzone N` | `0`–`32767` | `8000` | left-stick deadzone; raise it if the rider drifts |
 | `right_stick_dpad` | `--right-stick-dpad` | `true`/`false` | `false` | the right stick also works as the D-pad (menus) |
 | `pad_mapping` | `--pad-mapping STR` | SDL mapping line | none | adds a mapping for a pad SDL doesn't know, see [Gamepads](#gamepads) |
