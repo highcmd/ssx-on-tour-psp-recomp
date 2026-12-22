@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <condition_variable>
 #include <cstring>
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <string>
@@ -25,6 +26,8 @@
 
 #include "gl_funcs.h"
 #include "hle.h"
+#include "settings.h"
+#include "fsr1_shaders.h"
 
 extern int g_render_scale;
 
@@ -576,6 +579,112 @@ out vec4 fragColor;
 void main() { fragColor = vec4(texture(uTex, vUV).rgb, 1.0); }
 )";
 
+// Optional AMD FSR 1 presentation: EASU into an offscreen target, then RCAS
+// to the letterboxed window. texelFetch keeps this compatible with GL 3.3.
+struct FsrPresenter {
+	bool attempted = false, ready = false;
+	GLuint easuProg = 0, rcasProg = 0, inputTex = 0, easuTex = 0, easuFbo = 0;
+	GLint eCon0 = -1, eInputSize = -1, rSharpness = -1, rOutputSize = -1, rOrigin = -1;
+	int inputW = 0, inputH = 0, outputW = 0, outputH = 0;
+
+	static bool linked(GLuint p) {
+		GLint ok = 0;
+		glGetProgramiv(p, GL_LINK_STATUS, &ok);
+		return ok != 0;
+	}
+
+	bool init() {
+		if (attempted) return ready;
+		attempted = true;
+		easuProg = link(PR_VS, FSR1_EASU_FS);
+		rcasProg = link(PR_VS, FSR1_RCAS_FS);
+		if (!linked(easuProg) || !linked(rcasProg)) return false;
+		glUseProgram(easuProg);
+		glUniform1i(glGetUniformLocation(easuProg, "uTex"), 0);
+		eCon0 = glGetUniformLocation(easuProg, "uCon0");
+		eInputSize = glGetUniformLocation(easuProg, "uInputSize");
+		glUseProgram(rcasProg);
+		glUniform1i(glGetUniformLocation(rcasProg, "uTex"), 0);
+		rSharpness = glGetUniformLocation(rcasProg, "uSharpness");
+		rOutputSize = glGetUniformLocation(rcasProg, "uOutputSize");
+		rOrigin = glGetUniformLocation(rcasProg, "uOrigin");
+		glGenTextures(1, &inputTex);
+		glGenTextures(1, &easuTex);
+		glGenFramebuffers(1, &easuFbo);
+		for (GLuint t : {inputTex, easuTex}) {
+			glBindTexture(GL_TEXTURE_2D, t);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		}
+		ready = true;
+		rt_log(LOG_DISPLAY, "FSR 1 presentation enabled (EASU + RCAS), sharpness %.2f stops", g_settings.fsrSharpness);
+		return true;
+	}
+
+	bool draw(GLuint srcTex, int srcW, int srcH, int dw, int dh, int vw, int vh, int ox, int oy,
+	          GLuint readFbo, GLuint vao) {
+		if (!init()) return false;
+		if (inputW != srcW || inputH != srcH) {
+			inputW = srcW; inputH = srcH;
+			glBindTexture(GL_TEXTURE_2D, inputTex);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, srcW, srcH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		}
+		if (outputW != vw || outputH != vh) {
+			outputW = vw; outputH = vh;
+			glBindTexture(GL_TEXTURE_2D, easuTex);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, vw, vh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+			glBindFramebuffer(GL_FRAMEBUFFER, easuFbo);
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, easuTex, 0);
+			if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+				rt_log_error("FSR 1: incomplete presentation framebuffer");
+				ready = false;
+				return false;
+			}
+		}
+
+		// Crop the active 480:272 area out of the 512*scale square target so
+		// EASU never samples unused pixels beyond the rendered image.
+		glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);
+		glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, srcTex, 0);
+		glBindTexture(GL_TEXTURE_2D, inputTex);
+		glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, srcW, srcH);
+
+		glBindFramebuffer(GL_FRAMEBUFFER, easuFbo);
+		glViewport(0, 0, vw, vh);
+		glDisable(GL_SCISSOR_TEST);
+		glDisable(GL_BLEND);
+		glDisable(GL_DEPTH_TEST);
+		glDisable(GL_STENCIL_TEST);
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		glUseProgram(easuProg);
+		glBindVertexArray(vao);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, inputTex);
+		glBindSampler(0, 0);
+		float sx = (float)srcW / vw, sy = (float)srcH / vh;
+		glUniform4f(eCon0, sx, sy, 0.5f * sx - 0.5f, 0.5f * sy - 0.5f);
+		glUniform2i(eInputSize, srcW, srcH);
+		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+		glBindFramebuffer(GL_FRAMEBUFFER, 0);
+		glViewport(0, 0, dw, dh);
+		glClearColor(0, 0, 0, 1);
+		glClear(GL_COLOR_BUFFER_BIT);
+		glViewport(ox, oy, vw, vh);
+		glUseProgram(rcasProg);
+		glBindTexture(GL_TEXTURE_2D, easuTex);
+		glUniform1f(rSharpness, (float)std::pow(2.0, -g_settings.fsrSharpness));
+		glUniform2i(rOutputSize, vw, vh);
+		glUniform2i(rOrigin, ox, oy);
+		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+		SDL_GL_SwapWindow(g_win);
+		return true;
+	}
+};
+FsrPresenter g_fsr;
+
 void write_ppm(const std::string &path, const std::vector<u32> &px, int w, int h) {
 	FILE *f = fopen(path.c_str(), "wb");
 	if (!f) return;
@@ -657,27 +766,32 @@ void present_thread() {
 		if (!g_headless) {
 			int dw = 0, dh = 0;
 			SDL_GL_GetDrawableSize(g_win, &dw, &dh);
-			glBindFramebuffer(GL_FRAMEBUFFER, 0);
-			glDisable(GL_SCISSOR_TEST);
-			glDisable(GL_BLEND);
-			glDisable(GL_DEPTH_TEST);
-			glDisable(GL_STENCIL_TEST);
-			glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-			glViewport(0, 0, dw, dh);
-			glClearColor(0, 0, 0, 1);
-			glClear(GL_COLOR_BUFFER_BIT);
 			// letterbox to 480:272
 			int vw = dw, vh = dw * 272 / 480;
 			if (vh > dh) { vh = dh; vw = dh * 480 / 272; }
-			glViewport((dw - vw) / 2, (dh - vh) / 2, vw, vh);
-			glUseProgram(prog);
-			glBindVertexArray(vao);
-			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, tex);
-			glBindSampler(0, sampler);
-			glUniform4f(uRect, 0.0f, 0.0f, (float)srcW / texW, (float)srcH / texH);
-			glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-			SDL_GL_SwapWindow(g_win);
+			int ox = (dw - vw) / 2, oy = (dh - vh) / 2;
+			bool fsrDrawn = g_settings.upscaler == "fsr1" &&
+			                g_fsr.draw(tex, srcW, srcH, dw, dh, vw, vh, ox, oy, readFbo, vao);
+			if (!fsrDrawn) {
+				glBindFramebuffer(GL_FRAMEBUFFER, 0);
+				glDisable(GL_SCISSOR_TEST);
+				glDisable(GL_BLEND);
+				glDisable(GL_DEPTH_TEST);
+				glDisable(GL_STENCIL_TEST);
+				glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+				glViewport(0, 0, dw, dh);
+				glClearColor(0, 0, 0, 1);
+				glClear(GL_COLOR_BUFFER_BIT);
+				glViewport(ox, oy, vw, vh);
+				glUseProgram(prog);
+				glBindVertexArray(vao);
+				glActiveTexture(GL_TEXTURE0);
+				glBindTexture(GL_TEXTURE_2D, tex);
+				glBindSampler(0, sampler);
+				glUniform4f(uRect, 0.0f, 0.0f, (float)srcW / texW, (float)srcH / texH);
+				glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+				SDL_GL_SwapWindow(g_win);
+			}
 		}
 		if (!shot.empty()) {
 			glBindFramebuffer(GL_READ_FRAMEBUFFER, readFbo);

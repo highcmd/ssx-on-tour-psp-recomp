@@ -71,6 +71,7 @@ the game into C++ and builds it. At run time the game reads its files straight f
   (`--render-scale 1..6`), not an upscaled 480×272 image
 - 30 (original), 60 or 120 fps in races, with physics and race timing kept correct; exclusive
   fullscreen at a chosen refresh rate (e.g. 120/144 Hz)
+- Optional AMD FSR 1 upscaling and sharpening (EASU + RCAS) of the final picture, off by default
 - Linux and Windows x64 builds
 - A launcher with settings for resolution, frame rate and controls (remappable keys and pad buttons)
 - Xbox-style gamepads (hot-plug) and the keyboard
@@ -91,6 +92,8 @@ into the build folder.
 `runtime/vfpu/`, `runtime/assets/vfpu/` and the NID table `data/nids.json` (generated with
 `tools/gen_nids.py`) come from [PPSSPP](https://github.com/hrydgard/ppsspp), © PPSSPP Project,
 under GPL-2.0-or-later. Many HLE semantics were checked against PPSSPP's source.
+`runtime/src/fsr1_shaders.h` is adapted from AMD's FidelityFX Super Resolution 1 (EASU + RCAS),
+© 2021 Advanced Micro Devices, Inc., under the MIT license.
 
 SSX On Tour is © Electronic Arts. This project is not affiliated with or endorsed by Electronic
 Arts or Sony. "PSP" is a trademark of Sony Interactive Entertainment.

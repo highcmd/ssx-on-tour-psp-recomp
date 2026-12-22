@@ -12,6 +12,8 @@ struct Settings {
 	bool fullscreen = false;   // borderless desktop fullscreen, or exclusive with refresh > 0
 	int refresh = 0;           // exclusive fullscreen at resolution @ refresh Hz; 0 = keep the desktop mode
 	bool linear = true;        // scaling filter: linear (smooth) or nearest (sharp pixels)
+	std::string upscaler = "off";  // off (standard filter) or fsr1 (AMD EASU + RCAS, OpenGL only)
+	double fsrSharpness = 0.5; // RCAS sharpening reduction in stops (0 = maximum, 2 = quarter strength)
 	bool vsync = false;        // host vsync on present
 	int deadzone = 8000;       // gamepad stick deadzone (0..32767)
 	bool rightStickAsDpad = false;

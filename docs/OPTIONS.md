@@ -27,6 +27,8 @@ In `ssx.ini`, write `key = value`, one per line; `#` starts a comment. On the co
 | `renderer` | `--renderer R` | `gl`, `software` | `gl` | `gl` = GPU (OpenGL 3.3); `software` = CPU reference renderer |
 | `render_scale` | `--render-scale N` | `0`–`6` | `0` (auto) | internal resolution, see [Resolution](#resolution) |
 | `filter` | `--filter F` | `linear`, `nearest` | `linear` | filter used to fit the picture into the window |
+| `upscaler` | `--upscaler U` | `off`, `fsr1` | `off` | presentation upscaler; `fsr1` = AMD EASU + RCAS (OpenGL only) |
+| `fsr_sharpness` | `--fsr-sharpness N` | `0`–`4` | `0.5` | FSR 1 sharpening reduction in stops; `0` = maximum, `4` = very subtle |
 | `vsync` | `--vsync` | `true`/`false` | `false` | sync presentation to the monitor refresh rate |
 | `deadzone` | `--deadzone N` | `0`–`32767` | `8000` | left-stick deadzone; raise it if the rider drifts |
 | `right_stick_dpad` | `--right-stick-dpad` | `true`/`false` | `false` | the right stick also works as the D-pad (menus) |
@@ -71,6 +73,28 @@ is a multiple of 272 (544, 816, 1088, …) or let auto pick, and keep `filter = 
 The GPU cost grows with N². On an integrated AMD Radeon ("Phoenix" APU), N = 4 holds 120 fps in races and
 N = 6 holds 60. The `software` renderer is much slower (about 60 fps at N = 1 and 18 fps at N = 3) and is
 there as a reference.
+
+### FSR 1 presentation
+
+`upscaler = fsr1` replaces the normal final scaling pass with **AMD FidelityFX Super Resolution 1**: an
+edge-adaptive spatial upscale (EASU) followed by robust contrast-adaptive sharpening (RCAS). It runs on the
+existing OpenGL 3.3 renderer on both Linux and Windows, and also works when the internal and window resolutions
+are the same (as a sharpening filter). The original aspect ratio and letterboxing are preserved.
+
+This is the spatial **FSR 1** algorithm, not temporal FSR 2/3 or the machine-learning FSR 4. It needs no motion
+vectors or newer OpenGL version. `fsr_sharpness` controls RCAS: try `0.5` first, `0` for the sharpest image,
+or `1`–`2` for a gentler effect. `upscaler = off` restores the original behavior. The software renderer always
+uses its normal scaling path.
+
+Example for 1080p output from a lower internal resolution:
+
+```ini
+renderer = gl
+resolution = 1920x1080
+render_scale = 2
+upscaler = fsr1
+fsr_sharpness = 0.5
+```
 
 ### Fullscreen and refresh rate
 
